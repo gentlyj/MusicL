@@ -13,11 +13,12 @@
     "dependencies": {
         "fast-glob": "^3.3.2",
         "fs-extra": "^11.2.0",
-        "music-metadata": "^7.14.0"
+        "music-metadata": "^7.14.0",
+        "opencc-js": "^1.4.2"
     },
     "devDependencies": {
-        "electron-builder": "^24.13.3",
-        "electron": "^33.0.0"
+        "electron": "^33.0.0",
+        "electron-builder": "^24.13.3"
     },
     "build": {
         "appId": "com.yourcompany.lyrics",

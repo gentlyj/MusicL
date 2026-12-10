@@ -11,7 +11,7 @@ contextBridge.exposeInMainWorld('api', {
   overlayToggle: () => ipcRenderer.invoke('overlay:toggle'),
   prefGet: () => ipcRenderer.invoke('pref:get'),
   prefSet: (patch) => ipcRenderer.invoke('pref:set', patch),
-  onPlayerPause: (cb) => ipcRenderer.on('player:pause', (_e) => cb?.()),
+  onSystemSuspend: (cb) => ipcRenderer.on('player:suspend', (_e) => cb?.()),
   onOverlay: (cb) => ipcRenderer.on('overlay:update', (_e, d) => cb?.(d)),
     // 新增：悬浮窗等发播放控制命令 -> 主进程
   playerCommand: (cmd) => ipcRenderer.send('player:command', cmd),

@@ -4,15 +4,52 @@ const titleEl = document.getElementById('title');   // 歌名 - 歌手（可选�
 const lineEl = document.getElementById('line');     // 当前行歌词
 const nextEl = document.getElementById('next');     // 下一行歌词
 const nudgeEl = document.getElementById('nudge');   // 轻提示
-const card = document.getElementById('card');
 
 const btnClose = document.getElementById('btnClose');
 const btnPrev = document.getElementById('btnPrev');
 const btnToggle = document.getElementById('btnToggle');
 const btnNext = document.getElementById('btnNext');
+const btnMode = document.getElementById('btnMode');
+
+const progressEl = document.getElementById('progress');
+const progressFill = document.getElementById('progressFill');
 
 let currentTitle = '';
 let currentSubtitle = '';
+
+// 播放进度条（点击跳转）
+function setProgress(ratio) {
+  if (!progressFill) return;
+  const r = Math.max(0, Math.min(1, Number(ratio) || 0));
+  progressFill.style.width = `${(r * 100).toFixed(2)}%`;
+}
+
+// 播放/暂停按钮状态：图标由 CSS 按 is-playing 切换
+function setPlaying(v) {
+  if (!btnToggle) return;
+  const playing = !!v;
+  btnToggle.classList.toggle('is-playing', playing);
+  btnToggle.title = playing ? '暂停' : '播放';
+}
+
+// 播放模式：list 列表循环 / single 单曲循环 / shuffle 随机
+const MODE_TITLE = {
+  list: '列表循环',
+  single: '单曲循环',
+  shuffle: '随机播放'
+};
+
+function setModeIcon(mode) {
+  if (!btnMode) return;
+  const m = MODE_TITLE[mode] ? mode : 'list';
+  btnMode.dataset.mode = m;
+  btnMode.title = MODE_TITLE[m];
+}
+
+// 工具栏固定在窗口右上角，显隐挂在 body 上的 class
+function setToolbarVisible(v) {
+  document.body.classList.toggle('show-toolbar', !!v);
+}
 
 function safeApi(name) {
   return window.api && typeof window.api[name] === 'function'
@@ -42,9 +79,27 @@ function renderTitle() {
 safeApi('onOverlay')?.((payload) => {
   if (!payload) return;
 
-  // 兼容：只带 show 的（未来如果你从 main.js 用 overlay:update 控制工具栏）
+  // 兼容：只带 show 的（主进程轮询鼠标位置后，用它控制工具栏显隐）
   if (payload.mode === undefined && payload.show !== undefined) {
-    card.classList.toggle('show-toolbar', !!payload.show);
+    setToolbarVisible(!!payload.show);
+    return;
+  }
+
+  // 主窗口同步过来的播放模式
+  if (payload.playMode !== undefined) {
+    setModeIcon(payload.playMode);
+    return;
+  }
+
+  // 主窗口同步过来的播放进度（0~1）
+  if (payload.progress !== undefined) {
+    setProgress(payload.progress);
+    return;
+  }
+
+  // 主窗口同步过来的播放/暂停状态
+  if (payload.playing !== undefined) {
+    setPlaying(payload.playing);
     return;
   }
 
@@ -96,31 +151,10 @@ safeApi('onOverlay')?.((payload) => {
   }
 });
 
-// ====== 悬浮交互：鼠标移入变“可点”，移出恢复点穿 ======
-
-let leaveTimer = null;
-
-card.addEventListener('mouseenter', () => {
-  if (leaveTimer) {
-    clearTimeout(leaveTimer);
-    leaveTimer = null;
-  }
-
-  // 允许鼠标事件命中当前窗口
-  safeApi('overlaySetInteract')?.(true);
-  // 如果你有 overlayIgnoreMouse(true) 的旧逻辑，这里等价于 false
-
-  card.classList.add('show-toolbar');
-});
-
-card.addEventListener('mouseleave', () => {
-  if (leaveTimer) clearTimeout(leaveTimer);
-  leaveTimer = setTimeout(() => {
-    card.classList.remove('show-toolbar');
-    // 恢复点穿（只看歌词不点的时候）
-    safeApi('overlaySetInteract')?.(false);
-  }, 800);
-});
+// ====== 悬浮交互 ======
+// 显隐与“点穿”统一由主进程 startOverlayHoverWatcher() 按窗口范围轮询控制：
+// 鼠标进入悬浮窗任意位置 -> 显示工具栏并允许点击；离开窗口 -> 隐藏并恢复点穿。
+// 这里不再监听 #card 的 mouseenter/mouseleave，避免光标还在窗口内就被隐藏。
 
 // ====== 顶部按钮 ======
 
@@ -149,4 +183,19 @@ btnNext?.addEventListener('click', (e) => {
 //   console.log('点击next');
   e.stopPropagation();
   safeApi('playerCommand')?.('next');
+});
+
+// 切换播放模式（列表循环 -> 单曲循环 -> 随机）
+btnMode?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  safeApi('playerCommand')?.('mode');
+});
+
+// 点击进度条跳转（按点击位置换算比例）
+progressEl?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const rect = progressEl.getBoundingClientRect();
+  if (!rect.width) return;
+  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  safeApi('playerCommand')?.({ type: 'seek', ratio });
 });

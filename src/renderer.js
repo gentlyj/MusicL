@@ -30,6 +30,8 @@ let lrcList = [];
 let lrcHint = -1;               // 初始化为 -1，保证开头第一句就能显示
 let timerId = 0;
 let lastTime = 0;
+let lastProgressSent = 0;       // 悬浮窗进度节流用
+let systemSuspended = false;   // 是否因系统锁屏/休眠而停止（为 true 时不许自动续播）
 
 // 播放模式：list 列表循环 / single 单曲循环 / shuffle 随机
 let playMode = 'list';
@@ -55,15 +57,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   } catch {}
 
-  // 系统锁屏/休眠时自动暂停
-  if (window.api.onPlayerPause) {
-    window.api.onPlayerPause(() => {
-      try {
-        if (player && !player.paused) {
-          player.pause();
-        }
-        window.api.sendOverlay({ mode: 'none' });
-      } catch {}
+  // 系统锁屏/休眠/关机时彻底停止播放，避免音频流让声卡一直持有电源请求、系统无法休眠
+  if (window.api.onSystemSuspend) {
+    window.api.onSystemSuspend(() => {
+      stopForSystemSleep();
     });
   }
 
@@ -153,6 +150,7 @@ function openAlbum(i) {
 async function playTrack(idx) {
   if (!currentAlbum) return;
 
+  systemSuspended = false;   // 用户主动播放，解除休眠锁定
   currentIndex = idx;
   currentTrack = currentAlbum.tracks[idx];
   // 记录：当前播放属于哪一个专辑
@@ -190,6 +188,7 @@ async function playTrack(idx) {
   const rawLrc = currentTrack.lrcSidecar || currentTrack.lrcEmbedded || '';
   lrcList = rawLrc && rawLrc.includes('[') ? window.LRC.parse(rawLrc) : [];
   lrcHint = -1;
+  lastProgressSent = 0;   // 新歌从头开始，尽快刷新悬浮窗进度条
   nowLyric.textContent = '';
 
   // 新歌开头先闪歌名（+歌手）到悬浮窗
@@ -201,11 +200,44 @@ async function playTrack(idx) {
 
   // 立即跑一次 tick
   tick();
-  clearInterval(timerId);
-  timerId = setInterval(tick, 120);
+  startTicker();
 
   // 切歌后立刻刷新“正在播放”的标记
   applyPlayingMarker();
+}
+
+// —— 歌词同步定时器：只在真正播放时运行 ——
+function startTicker() {
+  clearInterval(timerId);
+  timerId = setInterval(tick, 120);
+}
+function stopTicker() {
+  clearInterval(timerId);
+  timerId = 0;
+}
+
+// —— 系统锁屏 / 休眠 / 关机：停止播放并释放音频设备 ——
+// 只 pause 不够：Chromium 仍会保留音频输出流，Windows 上声卡驱动的电源请求会让系统休眠不了
+function stopForSystemSleep() {
+  systemSuspended = true;
+  stopTicker();
+  try {
+    player.pause();
+    player.removeAttribute('src');   // 断开媒体源
+    player.load();                   // 真正释放音频输出流
+  } catch {}
+  lrcList = [];
+  lrcHint = -1;
+  if (nowLyric) nowLyric.textContent = '';
+  if (btnPlayPause) {
+    btnPlayPause.classList.remove('is-playing');
+    btnPlayPause.title = '播放';
+  }
+  if (pbProgressFill) pbProgressFill.style.width = '0%';
+  if (pbCurrent) pbCurrent.textContent = '00:00';
+  window.api.sendOverlay({ mode: 'none' });
+  window.api.sendOverlay({ progress: 0 });
+  window.api.sendOverlay({ playing: false });
 }
 
 function tick() {
@@ -219,6 +251,14 @@ function tick() {
   if (pbProgressFill && dur > 0) {
     const ratio = Math.max(0, Math.min(1, sec / dur));
     pbProgressFill.style.width = `${ratio * 100}%`;
+  }
+
+  // 同步进度到悬浮窗进度条（节流 ~250ms，避免每 120ms 都发一次 IPC）
+  const nowMs = Date.now();
+  if (nowMs - lastProgressSent >= 250) {
+    lastProgressSent = nowMs;
+    const ratio = dur > 0 ? Math.max(0, Math.min(1, sec / dur)) : 0;
+    window.api.sendOverlay({ progress: ratio });
   }
 
   // 歌词同步
@@ -243,8 +283,9 @@ function tick() {
   }
 }
 
-// —— 播放结束：根据模式切下一首 ——
+// —— 播放结束：根据模式切下一首（休眠停止状态下不续播） ——
 player.addEventListener('ended', () => {
+  if (systemSuspended) return;
   playNextByMode();
 });
 
@@ -266,8 +307,25 @@ function playPrevByMode() {
   }
 }
 
+// 按比例跳转（悬浮窗进度条点击）
+function seekToRatio(ratio) {
+  const dur = player.duration;
+  if (!isFinite(dur) || dur <= 0) return;
+  const r = Math.max(0, Math.min(1, Number(ratio) || 0));
+  player.currentTime = r * dur;
+  // 暂停时 ticker 不在运行，这里直接刷新本地与悬浮窗进度，保证点击后立刻反馈
+  if (pbProgressFill) pbProgressFill.style.width = `${r * 100}%`;
+  if (pbCurrent) pbCurrent.textContent = formatDur(r * dur);
+  lastProgressSent = Date.now();
+  window.api.sendOverlay({ progress: r });
+}
+
 function togglePlay() {
-  if (!player.src) return;
+  if (!player.src) {
+    // 休眠后音频源已被释放：按播放键重新载入当前曲目
+    if (currentAlbum && currentIndex >= 0) playTrack(currentIndex);
+    return;
+  }
   if (player.paused) {
     player.play().catch(() => {});
   } else {
@@ -369,26 +427,26 @@ function applyPlayingMarker() {
 
 // —— 播放模式按钮 —— 
 function updateModeButton() {
-  if (!btnMode) return;
-  if (playMode === 'list') {
-    btnMode.textContent = '🔁';
-    btnMode.title = '列表循环';
-  } else if (playMode === 'single') {
-    btnMode.textContent = '🔂';
-    btnMode.title = '单曲循环';
-  } else {
-    btnMode.textContent = '🔀';
-    btnMode.title = '随机播放';
+  if (btnMode) {
+    // 图标由 CSS 按 data-mode 切换，这里只切状态 + 文案
+    btnMode.dataset.mode = playMode;
+    if (playMode === 'list') btnMode.title = '列表循环';
+    else if (playMode === 'single') btnMode.title = '单曲循环';
+    else btnMode.title = '随机播放';
   }
+  // 同步给悬浮歌词栏的模式按钮
+  window.api.sendOverlay({ playMode });
+}
+
+function cycleMode() {
+  if (playMode === 'list') playMode = 'single';
+  else if (playMode === 'single') playMode = 'shuffle';
+  else playMode = 'list';
+  updateModeButton();
 }
 
 if (btnMode) {
-  btnMode.addEventListener('click', () => {
-    if (playMode === 'list') playMode = 'single';
-    else if (playMode === 'single') playMode = 'shuffle';
-    else playMode = 'list';
-    updateModeButton();
-  });
+  btnMode.addEventListener('click', cycleMode);
 }
 
 // —— 自定义控件：上一首 / 播放暂停 / 下一首 —— 
@@ -406,6 +464,11 @@ if (btnNext) {
 
 if (window.api.onPlayerCommand) {
   window.api.onPlayerCommand((cmd) => {
+    // 悬浮窗进度条：{ type:'seek', ratio }
+    if (cmd && typeof cmd === 'object') {
+      if (cmd.type === 'seek') seekToRatio(cmd.ratio);
+      return;
+    }
     switch (cmd) {
       case 'prev':
         playPrevByMode();
@@ -419,6 +482,9 @@ if (window.api.onPlayerCommand) {
       case 'pause':
         if (!player.paused) player.pause();
         break;
+      case 'mode':
+        cycleMode();
+        break;
     }
   });
 }
@@ -426,10 +492,20 @@ if (window.api.onPlayerCommand) {
 
 // 播放/暂停按钮图标跟随实际状态
 player.addEventListener('play', () => {
-  if (btnPlayPause) btnPlayPause.textContent = '⏸';
+  startTicker();
+  if (btnPlayPause) {
+    btnPlayPause.classList.add('is-playing');
+    btnPlayPause.title = '暂停';
+  }
+  window.api.sendOverlay({ playing: true });   // 同步悬浮窗按钮状态
 });
 player.addEventListener('pause', () => {
-  if (btnPlayPause) btnPlayPause.textContent = '▶';
+  stopTicker();
+  if (btnPlayPause) {
+    btnPlayPause.classList.remove('is-playing');
+    btnPlayPause.title = '播放';
+  }
+  window.api.sendOverlay({ playing: false });
 });
 
 // 工具函数

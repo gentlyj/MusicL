@@ -9,6 +9,27 @@ let psbId = null;
 let mainWin = null;
 let overlayWin = null;
 let splashWin  = null;
+let lastPlayMode = 'list';   // 主窗口上报的播放模式，悬浮窗加载完补发一次
+let lastPlaying = false;     // 主窗口上报的播放状态，悬浮窗加载完补发一次
+let overlayHoverInside = false; // 鼠标是否在悬浮窗范围内（悬浮窗重载后补发）
+
+// ----- 歌词繁体转简体 -----
+// 扫描专辑时对整段歌词文本做一次转换（读取即转换，不修改用户的 .lrc 文件），
+// 这样渲染进程拿到的已经是简体，不必在 120ms 的歌词同步定时器里逐行实时转换。
+let t2sConverter = null;
+function toSimplified(text) {
+  if (!text) return text;
+  try {
+    if (!t2sConverter) {
+      const OpenCC = require('opencc-js/t2cn');
+      t2sConverter = OpenCC.Converter({ from: 'tw', to: 'cn' });
+    }
+    return t2sConverter(text);
+  } catch (e) {
+    console.warn('繁简转换失败，使用原文', e?.message);
+    return text;
+  }
+}
 
 // ----- 简单首选项：保存在 userData/settings.json -----
 function settingsPath() {
@@ -31,6 +52,14 @@ function createMain() {
     height: 720,
     show: false,
     icon: path.join(__dirname, 'res', 'icon_v2.ico'),
+    // 深色标题栏：隐藏系统白色标题栏，右上角保留窗口控制按钮（黑底浅色图标）
+    titleBarStyle: 'hidden',
+    titleBarOverlay: {
+      color: '#0d1017',
+      symbolColor: '#c9d1e3',
+      height: 40
+    },
+    backgroundColor: '#0d1017',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
@@ -39,14 +68,19 @@ function createMain() {
     }
   });
   mainWin.loadFile(path.join(__dirname, 'src', 'index.html'));
+  // 去掉原生菜单栏（File / Edit / View ...），界面更干净
+  mainWin.setMenu(null);
 //   mainWin.webContents.openDevTools({ mode: 'detach' });
 
-  // 主窗就绪后显示，并关闭闪屏
-  mainWin.once('ready-to-show', () => {
+  // 主窗就绪后显示，并关闭闪屏（加超时兜底：个别情况下 ready-to-show 不触发会导致窗口一直不出现）
+  const showMainWindow = () => {
+    if (!mainWin || mainWin.isDestroyed()) return;
     if (splashWin && !splashWin.isDestroyed()) splashWin.close();
     splashWin = null;
-    mainWin.show();
-  });
+    if (!mainWin.isVisible()) mainWin.show();
+  };
+  mainWin.once('ready-to-show', showMainWindow);
+  setTimeout(showMainWindow, 3000);
 
   // 关主窗时，把悬浮窗也销毁（避免留后台）
   mainWin.on('closed', () => {
@@ -72,10 +106,14 @@ function createSplash() {
     movable: true,
     alwaysOnTop: true,             // 让它在最上层，主窗 ready 后我们会关闭它
     skipTaskbar: true,
-    show: true,
+    show: false,
     webPreferences: { sandbox: true }  // 闪屏不用 Node 能力，越轻越好
   });
   splashWin.loadFile(path.join(__dirname, 'src', 'splash.html'));
+  // 用 showInactive 显示，避免启动阶段向系统抢前台（被拒绝时 Windows 会闪烁任务栏按钮）
+  splashWin.once('ready-to-show', () => {
+    if (splashWin && !splashWin.isDestroyed()) splashWin.showInactive();
+  });
 }
 
 function createOverlay() {
@@ -103,6 +141,13 @@ function createOverlay() {
     }
   });
   overlayWin.loadFile(path.join(__dirname, 'src', 'overlay.html'));
+  // 悬浮窗（重新）加载完成后补发当前播放模式与鼠标热区状态，保证按钮/图标正确
+  overlayWin.webContents.on('did-finish-load', () => {
+    try { overlayWin.webContents.send('overlay:update', { playMode: lastPlayMode }); } catch {}
+    try { overlayWin.webContents.send('overlay:update', { playing: lastPlaying }); } catch {}
+    try { overlayWin.webContents.send('overlay:update', { show: overlayHoverInside }); } catch {}
+    try { overlayWin.setIgnoreMouseEvents(!overlayHoverInside, { forward: true }); } catch {}
+  });
 //   overlayWin.webContents.openDevTools({ mode: 'detach' });
   overlayWin.setIgnoreMouseEvents(true, { forward: true });
 
@@ -132,16 +177,44 @@ function bindMainWindowEvents() {
   });
 }
 
+// —— 悬浮窗热区：主进程轮询鼠标位置，直接控制“可点/点穿”和工具栏显隐 ——
+// 不依赖渲染进程的 mouseenter：沿着 setIgnoreMouseEvents(forward) 转发鼠标事件在 Windows 上不可靠，
+// 隐藏/显示过一次后就可能不再转发，导致悬浮窗上的上一首/播放/下一首/关闭按钮永远出不来。
+function startOverlayHoverWatcher() {
+  setInterval(() => {
+    if (!overlayWin || overlayWin.isDestroyed()) return;
+    if (!overlayWin.isVisible()) {
+      // 隐藏前若处于悬停状态，需要同步复位：清掉工具栏、恢复鼠标穿透，
+      // 否则重新显示（鼠标已移出）时轮询不会再发更新，工具栏会残留且挡住下层点击
+      if (overlayHoverInside) {
+        overlayHoverInside = false;
+        try { overlayWin.setIgnoreMouseEvents(true, { forward: true }); } catch {}
+        try { overlayWin.webContents.send('overlay:update', { show: false }); } catch {}
+      }
+      return;
+    }
+    const b = overlayWin.getBounds();
+    const p = screen.getCursorScreenPoint();
+    const nowIn = p.x >= b.x && p.x <= b.x + b.width && p.y >= b.y && p.y <= b.y + b.height;
+    if (nowIn === overlayHoverInside) return;
+    overlayHoverInside = nowIn;
+    try { overlayWin.setIgnoreMouseEvents(!nowIn, { forward: true }); } catch {}
+    try { overlayWin.webContents.send('overlay:update', { show: nowIn }); } catch {}
+  }, 120);
+}
+
 app.whenReady().then(() => {
+  if (!gotSingleInstanceLock) return;   // 第二个实例直接退出，不再建窗
   createSplash();
   createMain();
   createOverlay();
   bindMainWindowEvents();
+  startOverlayHoverWatcher();
 
   globalShortcut.register('CommandOrControl+Alt+L', () => {
     if (!overlayWin) return;
     if (overlayWin.isVisible()) overlayWin.hide();
-    else overlayWin.show();
+    else overlayWin.showInactive();   // 用 showInactive，避免抢前台触发任务栏闪烁
   });
 
   // 新增：切换悬浮窗交互（点穿<->可点），并让工具栏可见几秒
@@ -166,23 +239,40 @@ app.whenReady().then(() => {
       createOverlay();
     }
   });
-  // 系统锁屏 / 休眠 时自动暂停播放
-  const sendPause = () => {
+  // 系统锁屏 / 休眠 / 关机 时彻底停止播放（渲染进程会释放音频设备）
+  const stopForSystemSleep = () => {
     try {
       if (mainWin && !mainWin.isDestroyed()) {
-        mainWin.webContents.send('player:pause');
+        mainWin.webContents.send('player:suspend');
       }
     } catch {}
   };
-  powerMonitor.on('suspend', sendPause);
-  powerMonitor.on('lock-screen', sendPause);
-  powerMonitor.on('shutdown', sendPause);
+  powerMonitor.on('suspend', stopForSystemSleep);
+  powerMonitor.on('lock-screen', stopForSystemSleep);
+  powerMonitor.on('shutdown', stopForSystemSleep);
 });
 
 app.setName('MusicL');
-app.setAppUserModelId('com.ifading.lyrics');
+// 必须与 package.json 里 build.appId 保持一致：不一致时任务栏会把运行窗口和快捷方式当成两个应用，
+// 图标分组/闪烁提醒（粉色高亮）就会落到错误的按钮上
+app.setAppUserModelId('com.yourcompany.lyrics');
 // 把用户数据目录放到当前目录下的 userData（或你喜欢的位置）true
 app.setPath('userData', path.join(process.cwd(), 'userData'));
+
+// —— 单实例：避免多开导致重复播放、多份悬浮窗同时抢音频设备 ——
+// 注意：必须在 setPath('userData') 之后调用，锁文件才落在真正的用户数据目录里
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWin && !mainWin.isDestroyed()) {
+      if (mainWin.isMinimized()) mainWin.restore();
+      mainWin.show();
+      mainWin.focus();
+    }
+  });
+}
 
 
 app.on('window-all-closed', () => {
@@ -249,7 +339,8 @@ ipcMain.handle('fs:scanAlbums', async (_evt, rootDir) => {
             const n = meta.native.mp4.find(t => t?.name === '©lyr' && typeof t.value === 'string');
             if (n) embedded = n.value;
           }
-          tracks.push({ path: fpath, title, artist, duration, codec: meta.format?.codec || '', lrcSidecar: lrcFromSidecar, lrcEmbedded: embedded });
+          // 繁体歌词统一转简体后再交给渲染进程（只在读取时转一次）
+          tracks.push({ path: fpath, title, artist, duration, codec: meta.format?.codec || '', lrcSidecar: toSimplified(lrcFromSidecar), lrcEmbedded: toSimplified(embedded) });
         } catch (err) {
           console.warn('parse error', fpath, err?.message);
         }
@@ -279,6 +370,10 @@ ipcMain.on('overlay:update', (_evt, payload) => {
   const data = (typeof payload === 'string')
     ? { mode: 'plain', text: String(payload) }
     : (payload || {});
+
+  // 记住当前播放模式，悬浮窗重建/刷新时补发一次
+  if (data.playMode) lastPlayMode = data.playMode;
+  if (typeof data.playing === 'boolean') lastPlaying = data.playing;
 
   overlayWin.webContents.send('overlay:update', data);
 });
