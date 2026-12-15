@@ -55,13 +55,13 @@ header {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 14px;
-  /* 右侧留出系统窗口控制按钮（最小化/最大化/关闭）的位置 */
-  padding: 13px 170px 13px 22px;
+  gap: 12px;
+  /* 高度与右侧系统窗口按钮一致（titleBarOverlay.height = 40），内容垂直居中 */
+  height: 40px;
+  padding: 0 170px 0 16px;
   border-bottom: 1px solid var(--line);
-  background: rgba(12, 15, 21, .55);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+  /* 实色背景，与主进程 titleBarOverlay 的颜色保持一致，系统按钮区不再出现色块 */
+  background: #10141c;
   -webkit-app-region: drag;   /* 顶栏作为窗口拖动区 */
 }
 
@@ -71,16 +71,17 @@ header button, header .switch, header .root-path { -webkit-app-region: no-drag; 
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
 
 .brand-logo {
-  width: 34px; height: 34px;
-  border-radius: 11px;
+  width: 26px; height: 26px;
+  border-radius: 8px;
   display: flex; align-items: center; justify-content: center;
-  font-size: 17px; color: #fff;
+  font-size: 14px; color: #fff;
   background: linear-gradient(135deg, #5b8cff, #8f6bff 58%, #3ddc84);
-  box-shadow: 0 6px 18px rgba(91, 140, 255, .35);
+  box-shadow: 0 3px 10px rgba(91, 140, 255, .3);
 }
 
-.brand-name { font-size: 15px; font-weight: 700; letter-spacing: .2px; }
-.brand-sub { font-size: 11px; color: var(--muted); margin-top: -2px; }
+.brand-name { font-size: 14px; font-weight: 700; letter-spacing: .2px; }
+/* 40px 高的顶栏放不下第二行，隐藏副标题 */
+.brand-sub { display: none; }
 
 header .spacer { flex: 1; }
 
@@ -379,6 +380,63 @@ footer {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   padding-left: 14px;
   border-left: 1px solid var(--line);
+}
+
+/* ====== 设置按钮与设置面板 ====== */
+header .icon-btn {
+  width: 28px; height: 28px;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, .05);
+  color: var(--fg);
+  -webkit-app-region: no-drag;
+  transition: background .16s ease, border-color .16s ease;
+}
+header .icon-btn:hover { background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .24); }
+header .icon-btn svg {
+  width: 15px; height: 15px;
+  fill: none; stroke: currentColor; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+
+.settings-panel {
+  position: fixed; top: 48px; right: 22px; z-index: 50;
+  width: 320px; padding: 16px;
+  display: flex; flex-direction: column; gap: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: rgba(18, 22, 30, .96);
+  -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, .5);
+}
+.settings-panel.hidden { display: none; }
+.sp-title { font-size: 11px; letter-spacing: .6px; color: var(--muted); }
+.sp-block { width: 100%; justify-content: center; }
+.sp-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sp-label { font-size: 12px; color: var(--muted); flex: 0 0 auto; }
+#settingsPanel .sp-path { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#settingsPanel .sp-path:empty { display: block; color: var(--muted); }
+#settingsPanel .sp-path:empty::after { content: '未选择'; }
+
+/* 播放条最右侧的“词”字图标：默认（关闭）弱化，开启时高亮 */
+.word-btn {
+  flex: 0 0 auto;
+  width: 40px; height: 40px;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, .14);
+  background: rgba(255, 255, 255, .03);
+  color: rgba(255, 255, 255, .48);
+  font-size: 15px; font-weight: 700;
+  transition: background .16s ease, border-color .16s ease, color .16s ease, box-shadow .16s ease;
+}
+.word-btn:hover { background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .28); color: rgba(255, 255, 255, .8); }
+.word-btn.on {
+  color: #fff;
+  background: linear-gradient(135deg, rgba(91, 140, 255, .92), rgba(143, 107, 255, .92));
+  border-color: rgba(91, 140, 255, .95);
+  box-shadow: 0 4px 14px rgba(91, 140, 255, .35);
 }
 
 /* 隐藏原生 audio 控件 */

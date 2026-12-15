@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('api', {
   overlayHide: () => ipcRenderer.invoke('overlay:hide'),
   overlaySetVisible: (v) => ipcRenderer.invoke('overlay:setVisible', v),
   overlayToggle: () => ipcRenderer.invoke('overlay:toggle'),
+  overlayGetVisible: () => ipcRenderer.invoke('overlay:getVisible'),
+  onOverlayVisible: (cb) => ipcRenderer.on('overlay:visible', (_e, v) => cb?.(v)),
   prefGet: () => ipcRenderer.invoke('pref:get'),
   prefSet: (patch) => ipcRenderer.invoke('pref:set', patch),
   onSystemSuspend: (cb) => ipcRenderer.on('player:suspend', (_e) => cb?.()),

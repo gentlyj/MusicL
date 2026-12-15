@@ -19,18 +19,32 @@
             </div>
         </div>
 
-        <button id="pickRoot" class="btn-primary">选择音乐目录</button>
-        <span id="rootPath" class="root-path"></span>
-
         <span class="spacer"></span>
 
-        <button id="toggleOverlay" class="btn-ghost" title="显示/隐藏桌面歌词 (Ctrl+Alt+L)">桌面歌词</button>
-        <label class="switch" title="悬浮歌词鼠标点穿">
-            <input type="checkbox" id="lockOverlay" checked>
-            <span class="switch-track"></span>
-            <span class="switch-label">点穿</span>
-        </label>
+        <button id="btnSettings" class="icon-btn" title="设置" aria-label="设置">
+            <svg viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="3"/>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+        </button>
     </header>
+
+    <!-- 设置面板：目录选择、目录路径、点穿开关都收进这里 -->
+    <div id="settingsPanel" class="settings-panel hidden">
+        <div class="sp-title">设置</div>
+        <button id="pickRoot" class="btn-primary sp-block">选择音乐目录</button>
+        <div class="sp-row">
+            <span class="sp-label">当前目录</span>
+            <span id="rootPath" class="root-path sp-path"></span>
+        </div>
+        <div class="sp-row">
+            <span class="sp-label">悬浮歌词鼠标点穿</span>
+            <label class="switch">
+                <input type="checkbox" id="lockOverlay" checked>
+                <span class="switch-track"></span>
+            </label>
+        </div>
+    </div>
 
     <main>
         <section id="albums" class="album-grid"></section>
@@ -74,6 +88,9 @@
         </div>
 
         <div id="nowLyric" class="now-lyric"></div>
+
+        <!-- 桌面歌词开关：播放条最右侧的“词”字图标 -->
+        <button id="toggleOverlay" class="word-btn" title="显示/隐藏桌面歌词 (Ctrl+Alt+L)" aria-label="桌面歌词">词</button>
     </footer>
 
     <script src="./lrc.js"></script>

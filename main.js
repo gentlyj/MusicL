@@ -52,14 +52,14 @@ function createMain() {
     height: 720,
     show: false,
     icon: path.join(__dirname, 'res', 'icon_v2.ico'),
-    // 深色标题栏：隐藏系统白色标题栏，右上角保留窗口控制按钮（黑底浅色图标）
+    // 深色标题栏：隐藏系统白色标题栏，右上角保留窗口控制按钮（颜色与顶栏一致）
     titleBarStyle: 'hidden',
     titleBarOverlay: {
-      color: '#0d1017',
+      color: '#10141c',
       symbolColor: '#c9d1e3',
       height: 40
     },
-    backgroundColor: '#0d1017',
+    backgroundColor: '#10141c',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
@@ -72,15 +72,33 @@ function createMain() {
   mainWin.setMenu(null);
 //   mainWin.webContents.openDevTools({ mode: 'detach' });
 
+  // 强制整窗重绘：部分显卡/驱动在窗口首次显示或从后台恢复时只绘制局部（出现黑块）
+  const forceRepaint = () => {
+    if (!mainWin || mainWin.isDestroyed()) return;
+    try { mainWin.webContents.invalidate(); } catch {}
+  };
+
   // 主窗就绪后显示，并关闭闪屏（加超时兜底：个别情况下 ready-to-show 不触发会导致窗口一直不出现）
   const showMainWindow = () => {
     if (!mainWin || mainWin.isDestroyed()) return;
     if (splashWin && !splashWin.isDestroyed()) splashWin.close();
     splashWin = null;
-    if (!mainWin.isVisible()) mainWin.show();
+    if (!mainWin.isVisible()) {
+      mainWin.show();
+      // 显示后等合成完成再补一次重绘，避免只画出局部内容
+      setTimeout(forceRepaint, 120);
+    }
   };
   mainWin.once('ready-to-show', showMainWindow);
-  setTimeout(showMainWindow, 3000);
+  setTimeout(showMainWindow, 4000);
+
+  mainWin.on('restore', forceRepaint);
+  mainWin.on('focus', () => setTimeout(forceRepaint, 80));
+  mainWin.on('resize', () => setTimeout(forceRepaint, 80));
+
+  mainWin.webContents.on('render-process-gone', (_e, details) => {
+    console.error('[main] 渲染进程异常退出:', details && details.reason);
+  });
 
   // 关主窗时，把悬浮窗也销毁（避免留后台）
   mainWin.on('closed', () => {
@@ -119,7 +137,7 @@ function createSplash() {
 function createOverlay() {
 
   const primary = screen.getPrimaryDisplay();
-  const W = 900, H = 140, M = 10; // 宽、高、底部边距
+  const W = 900, H = 190, M = 10; // 宽、高、底部边距（三行歌词需要更高）
   overlayWin = new BrowserWindow({
     width: W,
     height: H,
@@ -140,7 +158,8 @@ function createOverlay() {
       sandbox: false
     }
   });
-  overlayWin.loadFile(path.join(__dirname, 'src', 'overlay.html'));
+  // 带时间戳加载，避免 Chromium 复用旧的页面缓存导致布局不更新
+  overlayWin.loadFile(path.join(__dirname, 'src', 'overlay.html'), { query: { v: String(Date.now()) } });
   // 悬浮窗（重新）加载完成后补发当前播放模式与鼠标热区状态，保证按钮/图标正确
   overlayWin.webContents.on('did-finish-load', () => {
     try { overlayWin.webContents.send('overlay:update', { playMode: lastPlayMode }); } catch {}
@@ -154,7 +173,13 @@ function createOverlay() {
   overlayWin.setSkipTaskbar(true);
   overlayWin.setAlwaysOnTop(true, 'screen-saver');  // 在所有层级之上但不夺焦点
   overlayWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  overlayWin.on('show', () => overlayWin.setSkipTaskbar(true));
+  // 悬浮窗显隐变化时通知主窗口，用于播放条"词"按钮的两态显示
+  const notifyOverlayVisible = () => {
+    const v = !!(overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible());
+    try { if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('overlay:visible', v); } catch {}
+  };
+  overlayWin.on('show', () => { overlayWin.setSkipTaskbar(true); notifyOverlayVisible(); });
+  overlayWin.on('hide', notifyOverlayVisible);
   overlayWin.on('restore', () => overlayWin.setSkipTaskbar(true));
 }
 
@@ -417,6 +442,11 @@ ipcMain.handle('overlay:setVisible', (_evt, visible) => {
   if (visible) overlayWin.showInactive();
   else overlayWin.hide();
   return overlayWin.isVisible();
+});
+
+ipcMain.removeHandler('overlay:getVisible');
+ipcMain.handle('overlay:getVisible', () => {
+  return !!(overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible());
 });
 
 ipcMain.removeHandler('overlay:toggle');

@@ -1,8 +1,9 @@
 // overlay.js
 
-const titleEl = document.getElementById('title');   // 歌名 - 歌手（可选）
-const lineEl = document.getElementById('line');     // 当前行歌词
-const nextEl = document.getElementById('next');     // 下一行歌词
+const titleEl = document.getElementById('title');   // 歌名 - 歌手（右下角）
+const prevEl = document.getElementById('prev');     // 刚播完的一句
+const lineEl = document.getElementById('line');     // 正在播的一句
+const nextEl = document.getElementById('next');     // 接下来的一句
 const nudgeEl = document.getElementById('nudge');   // 轻提示
 
 const btnClose = document.getElementById('btnClose');
@@ -111,15 +112,17 @@ safeApi('onOverlay')?.((payload) => {
     currentSubtitle = payload.subtitle || '';
     renderTitle();
 
+    if (prevEl) prevEl.textContent = '';
     lineEl.textContent = '';
     nextEl.textContent = '';
 
   } else if (mode === 'sync') {
-    // 同步当前行/下一行，同时可顺带更新标题
+    // 同步三行歌词：刚播完 / 正在播 / 接下来
     if (payload.title !== undefined) currentTitle = payload.title || '';
     if (payload.subtitle !== undefined) currentSubtitle = payload.subtitle || '';
     renderTitle();
 
+    if (prevEl) prevEl.textContent = payload.prev || '';
     lineEl.textContent = payload.line || '';
     nextEl.textContent = payload.next || '';
 
@@ -132,6 +135,7 @@ safeApi('onOverlay')?.((payload) => {
     const first = (payload.text || '')
       .split(/\r?\n/)
       .find((s) => s.trim().length) || '';
+    if (prevEl) prevEl.textContent = '';
     lineEl.textContent = first;
     nextEl.textContent = '';
 
@@ -145,7 +149,8 @@ safeApi('onOverlay')?.((payload) => {
     }, 1500);
 
   } else if (mode === 'none') {
-    // 清空
+    // 清空三行（歌名/歌手保留，无歌词的曲目仍能显示曲目信息）
+    if (prevEl) prevEl.textContent = '';
     lineEl.textContent = '';
     nextEl.textContent = '';
   }

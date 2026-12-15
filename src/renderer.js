@@ -191,11 +191,14 @@ async function playTrack(idx) {
   lastProgressSent = 0;   // 新歌从头开始，尽快刷新悬浮窗进度条
   nowLyric.textContent = '';
 
-  // 新歌开头先闪歌名（+歌手）到悬浮窗
+  // 未开始播放时也预告第一句；歌名/歌手显示在悬浮窗右下角
   window.api.sendOverlay({
-    mode: 'title',
+    mode: 'sync',
     title,
-    subtitle: artist
+    subtitle: artist,
+    prev: '',
+    line: '',
+    next: lrcList[0]?.text || ''
   });
 
   // 立即跑一次 tick
@@ -261,15 +264,28 @@ function tick() {
     window.api.sendOverlay({ progress: ratio });
   }
 
-  // 歌词同步
+  // 歌词同步（三行：刚播完 / 正在播 / 接下来）
   if (lrcList.length) {
     const i = window.LRC.locate(lrcList, sec, lrcHint < 0 ? 0 : lrcHint);
-    if (i !== -1 && i !== lrcHint) {
-      lrcHint = i;
-      const line = lrcList[i].text;
-      const next = lrcList[i + 1]?.text || '';
-      nowLyric.textContent = line;
-      window.api.sendOverlay({ mode: 'sync', line, next });
+    if (i !== -1) {
+      if (i !== lrcHint) {
+        lrcHint = i;
+        const prev = lrcList[i - 1]?.text || '';
+        const line = lrcList[i].text;
+        const next = lrcList[i + 1]?.text || '';
+        nowLyric.textContent = line;
+        window.api.sendOverlay({ mode: 'sync', prev, line, next });
+      }
+    } else if (lrcHint !== -1) {
+      // 回到第一句之前：只预告接下来要播的第一句
+      lrcHint = -1;
+      nowLyric.textContent = '';
+      window.api.sendOverlay({
+        mode: 'sync',
+        prev: '',
+        line: '',
+        next: lrcList[0]?.text || ''
+      });
     }
   } else if (currentTrack?.lrcEmbedded) {
     const first = currentTrack.lrcEmbedded
@@ -378,29 +394,34 @@ player.addEventListener('seeked', () => {
   window.api.sendOverlay({ mode: 'hold-clear' });
 
   if (t < 1.0) {
-    // 视作回到开头：重置歌词索引，重发标题
+    // 视作回到开头：重置歌词索引，预告第一句
     lrcHint = -1;
     nowLyric.textContent = '';
     window.api.sendOverlay({
-      mode: 'title',
+      mode: 'sync',
       title: currentTrack?.title || 'Untitled',
-      subtitle: currentTrack?.artist || ''
+      subtitle: currentTrack?.artist || '',
+      prev: '',
+      line: '',
+      next: lrcList[0]?.text || ''
     });
     tick();
   } else {
-    // 中途跳转：从头定位，并立刻把这句推到 UI
+    // 中途跳转：从头定位，并立刻把这三行推到 UI
     const i = window.LRC.locate(lrcList, t, 0);
     lrcHint = i; // 可能是 -1（跳到时间轴第一句之前）
     if (i >= 0) {
+      const prev = lrcList[i - 1]?.text || '';
       const line = lrcList[i].text;
       const next = lrcList[i + 1]?.text || '';
       nowLyric.textContent = line;
-      window.api.sendOverlay({ mode: 'sync', line, next });
+      window.api.sendOverlay({ mode: 'sync', prev, line, next });
     } else {
-      // 跳到第一句之前：清空当前显示，只给下一句提示
+      // 跳到第一句之前：当前行为空，只给下一句提示
       nowLyric.textContent = '';
       window.api.sendOverlay({
         mode: 'sync',
+        prev: '',
         line: '',
         next: lrcList[0]?.text || ''
       });
@@ -523,10 +544,44 @@ function formatDur(d) {
 // 顶部按钮
 pickBtn.addEventListener('click', pickRoot);
 
+// “词”按钮两态：开启（悬浮歌词显示中）与关闭
+function applyOverlayBtnState(visible) {
+  if (!toggleOverlayBtn) return;
+  toggleOverlayBtn.classList.toggle('on', !!visible);
+  toggleOverlayBtn.title = visible
+    ? '隐藏桌面歌词 (Ctrl+Alt+L)'
+    : '显示桌面歌词 (Ctrl+Alt+L)';
+}
+
+// 初始化与主进程显隐变化（含 Ctrl+Alt+L、悬浮窗内 ×）同步
+window.api.overlayGetVisible?.().then(applyOverlayBtnState).catch(() => {});
+window.api.onOverlayVisible?.((v) => applyOverlayBtnState(v));
+
 toggleOverlayBtn.addEventListener('click', async () => {
-  await window.api.overlayToggle(); // 真正 show/hide 悬浮窗
+  const visible = await window.api.overlayToggle(); // 真正 show/hide 悬浮窗
+  applyOverlayBtnState(visible);
 });
 
 lockOverlayCk.addEventListener('change', () => {
   window.api.overlayIgnoreMouse(lockOverlayCk.checked);
+});
+
+// ====== 设置面板（目录、点穿等收进齿轮按钮） ======
+const settingsBtn = $('#btnSettings');
+const settingsPanel = $('#settingsPanel');
+
+settingsBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  settingsPanel.classList.toggle('hidden');
+});
+
+// 点击面板外部或按 Esc 收起
+document.addEventListener('click', (e) => {
+  if (!settingsPanel || settingsPanel.classList.contains('hidden')) return;
+  if (settingsPanel.contains(e.target) || settingsBtn.contains(e.target)) return;
+  settingsPanel.classList.add('hidden');
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') settingsPanel?.classList.add('hidden');
 });
